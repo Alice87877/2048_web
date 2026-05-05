@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2048 遊戲</title>
+  <style>
+    /* ── 引入 Google 字體 Space Grotesk ── */
+    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700;900&display=swap');
+
+    /* ── 全域重置：統一 box-sizing，清除預設 margin/padding ── */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── CSS 變數：各數值磁磚的背景色、格間距、磁磚尺寸、盤面內邊距 ── */
+    :root {
+      --c1:    #fdf6e3; --c2:    #ede0c8; --c4:    #f2b179; --c8:    #f59563;
+      --c16:   #f67c5f; --c32:   #f65e3b; --c64:   #edcf72; --c128:  #edcc61;
+      --c256:  #edc850; --c512:  #edc53f; --c1024: #edc22e; --c2048: #3c3a32;
+      --tile-gap:  10px;   /* 磁磚之間的間距 */
+      --tile-size: 88px;   /* 每個磁磚的寬/高 */
+      --board-pad: 12px;   /* 盤面四周的內邊距 */
+    }
+
+    /* ── 頁面佈局：垂直置中排列，背景透明（嵌入 iframe 使用） ── */
+    body {
+      font-family: 'Space Grotesk', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 12px;
+      min-height: 600px;
+      background: transparent;
+    }
+
+    /* ── 標題「2048」大字樣式 ── */
+    h1 { font-size: 52px; font-weight: 900; color: #776e65; letter-spacing: -2px; line-height: 1; margin-bottom: 4px; }
+
+    /* ── 標題下方的副標語 ── */
+    .tagline { font-size: 13px; color: #a39185; margin-bottom: 16px; }
+
+    /* ── 最上方一列：標題 + 分數盒 ── */
+    .top-row { display: flex; align-items: flex-end; gap: 12px; width: 100%; max-width: 400px; margin-bottom: 12px; }
+    .title-block { flex: 1; }
+
+    /* ── 分數區：並排顯示「目前分數」與「最高分」 ── */
+    .scores { display: flex; gap: 8px; }
+    .score-box { background: #bbada0; border-radius: 6px; padding: 6px 14px; text-align: center; min-width: 72px; }
+    .score-box .label { font-size: 10px; font-weight: 700; color: #eee4da; letter-spacing: 1px; text-transform: uppercase; }
+    .score-box .val   { font-size: 22px; font-weight: 700; color: #fff; line-height: 1.2; }
+
+    /* ── 按鈕列：「新遊戲」與「悔棋」並排 ── */
+    .btns { display: flex; gap: 8px; margin-bottom: 12px; width: 100%; max-width: 400px; }
+    button {
+      background: #8f7a66; color: #f9f6f2; border: none; border-radius: 6px;
+      padding: 10px 18px; font-family: inherit; font-size: 13px; font-weight: 700;
+      cursor: pointer; letter-spacing: .5px; flex: 1; transition: background .15s;
+    }
+    button:hover { background: #9f8b76; }
+
+    /* ── 遊戲盤面：4×4 CSS Grid，磁磚以 position:absolute 疊在格子上方 ── */
+    #board {
+      background: #bbada0;
+      border-radius: 10px;
+      padding: var(--board-pad);
+      display: grid;
+      grid-template-columns: repeat(4, var(--tile-size));
+      grid-template-rows:    repeat(4, var(--tile-size));
+      gap: var(--tile-gap);
+      touch-action: none;
+      user-select: none;     /* 防止長按時選取文字 */
+      /* 盤面總寬 = 4 磁磚 + 3 間距 + 2 內邊距 */
+      width:  calc(4 * var(--tile-size) + 3 * var(--tile-gap) + 2 * var(--board-pad));
+      height: calc(4 * var(--tile-size) + 3 * var(--tile-gap) + 2 * var(--board-pad));
+      position: relative;    /* 作為磁磚 absolute 定位的參考父層 */
+    }
+
+    /* ── 空格子（佔位背景格） ── */
+    .cell { background: rgba(238, 228, 218, .35); border-radius: 4px; }
+
+    /* ── 磁磚共用樣式：absolute 定位、平滑位移動畫 ── */
+    .tile {
+      position: absolute;
+      border-radius: 4px;
+      width:  var(--tile-size);
+      height: var(--tile-size);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 900;
+      /* top/left 改變時以 0.1s 過渡，產生滑動效果 */
+      transition: left .1s ease, top .1s ease;
+      will-change: transform;
+    }
+
+    /* ── 新增磁磚動畫：從 0 放大到 100% ── */
+    .tile.new     { animation: pop    .2s ease; }
+    /* ── 合併磁磚動畫：短暫放大再縮回 ── */
+    .tile.merged  { animation: bounce .2s ease; }
+
+    @keyframes pop    { 0%{transform:scale(0)}  60%{transform:scale(1.12)} 100%{transform:scale(1)} }
+    @keyframes bounce { 0%{transform:scale(1)}  50%{transform:scale(1.2)}  100%{transform:scale(1)} }
+
+    /* ── 各數值磁磚的顏色與字體大小 ── */
+    .t2    { background: #eee4da; color: #776e65; font-size: 36px; }
+    .t4    { background: #ede0c8; color: #776e65; font-size: 36px; }
+    .t8    { background: #f2b179; color: #f9f6f2; font-size: 36px; }
+    .t16   { background: #f59563; color: #f9f6f2; font-size: 36px; }
+    .t32   { background: #f67c5f; color: #f9f6f2; font-size: 34px; }
+    .t64   { background: #f65e3b; color: #f9f6f2; font-size: 34px; }
+    .t128  { background: #edcf72; color: #f9f6f2; font-size: 28px; }
+    .t256  { background: #edcc61; color: #f9f6f2; font-size: 28px; }
+    .t512  { background: #edc850; color: #f9f6f2; font-size: 28px; }
+    .t1024 { background: #edc22e; color: #f9f6f2; font-size: 22px; }
+    .t2048 { background: #3c3a32; color: #f9f6f2; font-size: 22px; }
+    /* 超過 2048 的磁磚統一用深色 */
+    .thigh { background: #3c3a32; color: #f9f6f2; font-size: 18px; }
+
+    /* ── 遊戲結束遮罩層：覆蓋在盤面上方 ── */
+    .overlay {
+      position: absolute; inset: 0; border-radius: 10px;
+      background: rgba(238, 228, 218, .73);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      animation: fadein .4s ease;
+      z-index: 10;
+    }
+    @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+    .overlay h2 { font-size: 36px; font-weight: 900; color: #776e65; }
+    .overlay p  { font-size: 14px; color: #a39185; }
+
+    /* ── 操作提示文字 ── */
+    .hint { font-size: 12px; color: #a39185; margin-top: 8px; text-align: center; }
+  </style>
+</head>
+<body>
+
+<!-- 頂部列：標題 + 分數 -->
+<div class="top-row">
+  <div class="title-block">
+    <h1>2048</h1>
+    <div class="tagline">合併數字，挑戰 2048！</div>
+  </div>
+  <div class="scores">
+    <div class="score-box"><div class="label">分數</div><div class="val" id="score">0</div></div>
+    <div class="score-box"><div class="label">最高</div><div class="val" id="best">0</div></div>
+  </div>
+</div>
+
+<!-- 功能按鈕列 -->
+<div class="btns">
+  <button onclick="newGame()">新遊戲</button>
+  <button onclick="undoMove()">上一步</button>
+</div>
+
+<!-- 遊戲盤面（內容由 JS 動態產生） -->
+<div id="board"></div>
+<div class="hint">↑↓←→ 方向鍵 · WASD</div>
+
+<script>
+  /* ════════════════════════════════════════
+     常數定義
+  ════════════════════════════════════════ */
+  const SIZE  = 4;   // 盤面尺寸（4×4）
+  const GAP   = 10;  // 磁磚間距（px），需與 CSS --tile-gap 一致
+  const TSIZE = 88;  // 磁磚邊長（px），需與 CSS --tile-size 一致
+  const PAD   = 12;  // 盤面內邊距（px），需與 CSS --board-pad 一致
+
+  /* ════════════════════════════════════════
+     遊戲狀態變數
+  ════════════════════════════════════════ */
+  let grid;       // 4×4 二維陣列，儲存每格的數值（0 = 空格）
+  let score;      // 目前分數
+  let best;       // 歷史最高分（從 localStorage 讀取）
+  let prev;       // 悔棋用：上一步的盤面快照
+  let prevScore;  // 悔棋用：上一步的分數
+  let won;        // 是否已達成 2048（目前版本可繼續玩，保留旗標）
+  let over;       // 遊戲是否已結束（無法再移動）
+
+  /* ════════════════════════════════════════
+     工具函式
+  ════════════════════════════════════════ */
+
+  /**
+   * 計算磁磚在盤面上的絕對像素位置
+   * @param {number} r - 列索引（0–3）
+   * @param {number} c - 行索引（0–3）
+   * @returns {{ top: number, left: number }}
+   */
+  function pos(r, c) {
+    return {
+      top:  PAD + r * (TSIZE + GAP),
+      left: PAD + c * (TSIZE + GAP),
+    };
+  }
+
+  /**
+   * 依數值回傳對應的 CSS class 名稱
+   * 超過 2048 的磁磚統一套用 thigh（深色）
+   * @param {number} v - 磁磚數值
+   * @returns {string}
+   */
+  function cls(v) {
+    return v <= 2048 ? `t${v}` : 'thigh';
+  }
+
+  /* ════════════════════════════════════════
+     遊戲控制
+  ════════════════════════════════════════ */
+
+  /** 開始新遊戲：重置所有狀態，隨機放入兩個磁磚 */
+  function newGame() {
+    grid      = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+    score     = 0;
+    prev      = null;
+    prevScore = 0;
+    won       = false;
+    over      = false;
+    addRandom();
+    addRandom();
+    render();
+  }
+
+  /** 悔棋：還原到上一步的盤面與分數（每局只能悔一步） */
+  function undoMove() {
+    if (!prev) return;              // 沒有可悔棋的記錄
+    grid  = prev.map(r => [...r]); // 深拷貝還原盤面
+    score = prevScore;
+    prev  = null;
+    won   = false;
+    over  = false;
+    render();
+  }
+
+  /**
+   * 在盤面隨機空格放入新磁磚（90% 機率為 2，10% 為 4）
+   * @returns {[number, number] | false} 新磁磚的 [row, col]，無空格則回傳 false
+   */
+  function addRandom() {
+    // 收集所有空格座標
+    let empty = [];
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++)
+        if (!grid[r][c]) empty.push([r, c]);
+    if (!empty.length) return false;
+
+    // 隨機挑一個空格
+    let [r, c] = empty[Math.floor(Math.random() * empty.length)];
+    grid[r][c] = Math.random() < 0.9 ? 2 : 4;
+    return [r, c];
+  }
+
+  /* ════════════════════════════════════════
+     移動邏輯
+  ════════════════════════════════════════ */
+
+  /**
+   * 執行一次方向移動
+   *
+   * 核心技巧：將「上移」視為基準操作，其餘三個方向
+   * 透過旋轉盤面來轉換，統一套用同一套合併邏輯後再旋轉回來。
+   *
+   * 旋轉規則（順時針 90°）：
+   *   right  → 旋轉 1 次  → 套用上移 → 旋轉 3 次還原
+   *   down   → 旋轉 2 次  → 套用上移 → 旋轉 2 次還原
+   *   left   → 旋轉 3 次  → 套用上移 → 旋轉 1 次還原
+   *
+   * @param {'up'|'down'|'left'|'right'} dir
+   */
+  function move(dir) {
+    if (over) return; // 遊戲結束後不再接受輸入
+
+    // 儲存本次移動前的狀態，供悔棋使用
+    prev      = grid.map(r => [...r]);
+    prevScore = score;
+
+    let moved  = false; // 本次移動是否有任何磁磚實際移動
+    let merges = [];    // 記錄本次合併產生的新數值（供動畫使用）
+
+    /**
+     * 順時針旋轉盤面 90°
+     * 原理：轉置後再逆轉每列 → 等效順時針旋轉
+     * @param {number[][]} g
+     * @returns {number[][]}
+     */
+    const rotate = g => g[0].map((_, c) => g.map(r => r[c]).reverse());
+
+    let g = grid;
+
+    // 依方向決定旋轉次數（讓目標方向對齊「上方」）
+    let times = dir === 'up' ? 3 : dir === 'right' ? 2 : dir === 'down' ? 1 : 0;
+    for (let i = 0; i < times; i++) g = rotate(g);
+
+    // 對每一列（現在相當於「往上移動」）執行合併
+    for (let r = 0; r < SIZE; r++) {
+      // 過濾掉 0（空格），讓非零磁磚向上緊靠
+      let row = g[r].filter(v => v);
+
+      // 從左到右依序合併相鄰相同數值
+      let merged = [];
+      for (let i = 0; i < row.length; i++) {
+        if (i + 1 < row.length && row[i] === row[i + 1]) {
+          // 兩個相同磁磚合併
+          let val = row[i] * 2;
+          merged.push(val);
+          score += val;       // 加分
+          merges.push(val);   // 記錄合併數值供動畫判斷
+          i++;                // 跳過下一個（已被合併）
+        } else {
+          merged.push(row[i]);
+        }
+      }
+
+      // 補齊空格到 SIZE 長度（磁磚靠上，空格在下）
+      while (merged.length < SIZE) merged.push(0);
+
+      // 判斷這列是否有變化
+      if (merged.join() !== g[r].join()) moved = true;
+      g[r] = merged;
+    }
+
+    // 將盤面旋轉回原本方向
+    let rtimes = (4 - times) % 4;
+    for (let i = 0; i < rtimes; i++) g = rotate(g);
+    grid = g;
+
+    // 本次移動完全沒有磁磚移動（撞牆），捨棄悔棋記錄
+    if (!moved) { prev = null; return; }
+
+    // 移動有效：放入新磁磚、更新最高分、重新渲染
+    let newCell = addRandom();
+    if (score > best) {
+      best = score;
+      localStorage.setItem('2048best', best); // 持久化最高分
+    }
+    render(newCell, merges);
+    checkEnd();
+  }
+
+  /* ════════════════════════════════════════
+     結束判斷
+  ════════════════════════════════════════ */
+
+  /**
+   * 檢查是否無路可走（所有格子都滿，且相鄰無可合併）
+   * 只要發現任一空格或可合併的相鄰格，立即返回（還能繼續）
+   */
+  function checkEnd() {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (!grid[r][c]) return;                           // 有空格，未結束
+        if (c + 1 < SIZE && grid[r][c] === grid[r][c+1]) return; // 右邊可合併
+        if (r + 1 < SIZE && grid[r][c] === grid[r+1][c]) return; // 下方可合併
+      }
+    }
+    // 以上條件都不滿足 → 遊戲結束
+    over = true;
+    render();
+  }
+
+  /* ════════════════════════════════════════
+     畫面渲染
+  ════════════════════════════════════════ */
+
+  /**
+   * 根據目前 grid 狀態重新繪製盤面
+   * @param {[number,number]|undefined} newCell  - 本次新增磁磚的座標（用於 pop 動畫）
+   * @param {number[]|undefined}        merges   - 本次合併產生的數值列表（用於 bounce 動畫）
+   */
+  function render(newCell, merges) {
+    const board = document.getElementById('board');
+    board.innerHTML = ''; // 清空盤面
+
+    // 先放置 16 個空格佔位元素（灰底方格）
+    for (let i = 0; i < 16; i++) {
+      let d = document.createElement('div');
+      d.className = 'cell';
+      board.appendChild(d);
+    }
+
+    // 再疊上所有非零的磁磚
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        let v = grid[r][c];
+        if (!v) continue; // 空格不需要產生磁磚元素
+
+        let t = document.createElement('div');
+        t.className = `tile ${cls(v)}`; // 套用數值對應的顏色 class
+        t.textContent = v;
+
+        // 設定磁磚的絕對位置
+        let p = pos(r, c);
+        t.style.top  = p.top  + 'px';
+        t.style.left = p.left + 'px';
+
+        // 判斷是否套用動畫
+        let isNew    = newCell && newCell[0] === r && newCell[1] === c;
+        let isMerged = merges && merges.includes(v);
+
+        if (isNew) {
+          t.classList.add('new');           // 新增磁磚：彈出動畫
+        } else if (isMerged) {
+          t.classList.add('merged');        // 合併磁磚：彈跳動畫
+          merges.splice(merges.indexOf(v), 1); // 移除已使用的合併記錄（避免重複套用）
+        }
+
+        board.appendChild(t);
+      }
+    }
+
+    // 更新分數顯示
+    document.getElementById('score').textContent = score;
+    document.getElementById('best').textContent  = best;
+
+    // 移除舊的遮罩（避免重複）
+    let old = board.querySelector('.overlay');
+    if (old) old.remove();
+
+    // 遊戲結束時顯示遮罩
+    if (over) {
+      let ov = document.createElement('div');
+      ov.className = 'overlay';
+      ov.innerHTML = `<h2>遊戲結束！</h2><p>最終得分：${score}</p>`;
+      let b = document.createElement('button');
+      b.textContent = '再玩一次';
+      b.onclick = newGame;
+      ov.appendChild(b);
+      board.appendChild(ov);
+    }
+  }
+
+  /* ════════════════════════════════════════
+     輸入事件綁定
+  ════════════════════════════════════════ */
+
+  /** 鍵盤事件：支援方向鍵與 WASD */
+  document.addEventListener('keydown', e => {
+    const map = {
+      ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+      w: 'up', s: 'down', a: 'left', d: 'right',
+      W: 'up', S: 'down', A: 'left', D: 'right',
+    };
+    if (map[e.key]) {
+      e.preventDefault(); // 防止方向鍵捲動頁面
+      move(map[e.key]);
+    }
+  });
+
+  /* ════════════════════════════════════════
+     初始化
+  ════════════════════════════════════════ */
+
+  // 從 localStorage 讀取歷史最高分
+  best = parseInt(localStorage.getItem('2048best') || 0);
+  // 啟動遊戲
+  newGame();
+</script>
+</body>
+</html>
